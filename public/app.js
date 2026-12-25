@@ -96,8 +96,8 @@ const LoadProblem = ({ error, reload }) => html`
   <p><a href="#/">Back to search</a></p>`;
 
 // ---------- Login ----------
-function Login({ setup, locked, onDone }) {
-  const [form, setForm] = useState({ name: '', username: '', password: '' });
+function Login({ setup, setupCode, locked, onDone }) {
+  const [form, setForm] = useState({ name: '', username: '', password: '', setupCode: '' });
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const first = useRef();
@@ -125,6 +125,7 @@ function Login({ setup, locked, onDone }) {
         ${setup && html`<${Field} label="Your name" inputRef=${first} autocomplete="name" hint="Shown on the prescriptions you save" ...${bind('name')} />`}
         <${Field} label="Username" inputRef=${setup ? undefined : first} autocomplete="username" ...${bind('username')} />
         <${Field} label="Password" type="password" autocomplete=${setup ? 'new-password' : 'current-password'} hint=${setup ? 'At least 10 characters' : undefined} ...${bind('password')} />
+        ${setup && setupCode && html`<${Field} label="Setup code" autocomplete="off" hint="The code the owner chose for this app" ...${bind('setupCode')} />`}
         <button class="primary" disabled=${busy}>${setup ? 'Create login' : 'Log in'}</button>
       </form>
       <p class="notice">For made-up patients only. This version isn't ready for real records.</p>
@@ -896,7 +897,7 @@ function App() {
 
   // While locked, the page stays loaded but hidden, so a half-filled form survives.
   return html`
-    ${(!started || locked) && html`<${Login} setup=${account.needsSetup} locked=${started && locked} onDone=${loggedIn} />`}
+    ${(!started || locked) && html`<${Login} setup=${account.needsSetup} setupCode=${account.needsSetupCode} locked=${started && locked} onDone=${loggedIn} />`}
     ${started && html`
       <div hidden=${locked}>
         <header class="top"><a class="brand" href="#/">Prescription Manager</a>

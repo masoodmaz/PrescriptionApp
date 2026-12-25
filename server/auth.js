@@ -40,19 +40,33 @@ export function createSessions(idleMs) {
   };
 }
 
-export function createLoginLimiter() {
-  let failures = 0;
-  let blockedUntil = 0;
+// Failed logins are counted per address, so one person guessing cannot lock everyone else out.
+export function createLoginLimiter(now = Date.now) {
+  const attempts = new Map();
+  const MAX_ADDRESSES = 10_000;
   return {
-    blocked: () => Date.now() < blockedUntil,
-    failed() {
-      if (++failures >= MAX_FAILURES) {
-        blockedUntil = Date.now() + LOCKOUT_MS;
-        failures = 0;
+    blocked(address) {
+      const entry = attempts.get(address);
+      return Boolean(entry && now() < entry.blockedUntil);
+    },
+    failed(address) {
+      const entry = attempts.get(address) ?? { failures: 0, blockedUntil: 0 };
+      if (++entry.failures >= MAX_FAILURES) {
+        entry.blockedUntil = now() + LOCKOUT_MS;
+        entry.failures = 0;
+      }
+      attempts.set(address, entry);
+      if (attempts.size > MAX_ADDRESSES) {
+        for (const [key, seen] of attempts) if (seen.blockedUntil <= now()) attempts.delete(key);
       }
     },
-    succeeded() {
-      failures = 0;
-    },
+    succeeded: (address) => attempts.delete(address),
   };
+}
+
+// Compares a typed code with the configured one, without stopping early on a partial match.
+export function codeMatches(typed, expected) {
+  const given = Buffer.from(String(typed ?? ''));
+  const wanted = Buffer.from(expected);
+  return given.length === wanted.length && timingSafeEqual(given, wanted);
 }

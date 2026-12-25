@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { checkPassword, createLoginLimiter, createSessions, hashPassword } from './auth.js';
+import { checkPassword, codeMatches, createLoginLimiter, createSessions, hashPassword } from './auth.js';
 import { ReadingError, createReader } from './reading.js';
 import { StaleRecordError, digits, hashOf, normalise, snapshot } from './store.js';
 import { correctionSchema, fileType, loginSchema, patientSchema, prescriptionSchema, searchSchema, setupSchema, voidSchema } from './validate.js';
@@ -40,10 +40,26 @@ function parse(schema, input) {
 const identity = ({ id, fullName, dateOfBirth, patientNumber }) => ({ id, fullName, dateOfBirth, patientNumber });
 const newestFirst = (a, b) => b.prescribedOn.localeCompare(a.prescribedOn) || b.savedAt.localeCompare(a.savedAt);
 
-export async function buildApp({ store, idleMs = 15 * 60_000, reader = createReader() }) {
+// The address people type to reach the app, such as https://demo.example.com. Null when the app is only on this computer.
+export function publicOriginFrom(value) {
+  if (!value) return null;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('PUBLIC_URL must be a full address, such as https://demo.example.com');
+  }
+  if (url.protocol !== 'https:' && !LOCAL_HOSTS.has(url.hostname)) throw new Error('PUBLIC_URL must start with https://');
+  return url.origin;
+}
+
+export async function buildApp({ store, idleMs = 15 * 60_000, reader = createReader(), publicUrl = null, setupCode = null }) {
   const app = Fastify({ logger: false, bodyLimit: MB });
   const sessions = createSessions(idleMs);
   const limiter = createLoginLimiter();
+  const publicOrigin = publicOriginFrom(publicUrl);
+  const publicHost = publicOrigin ? new URL(publicOrigin).hostname : null;
+  const secureCookies = publicOrigin?.startsWith('https:') ?? false;
 
   app.addHook('onClose', () => reader.close());
   await app.register(cookie);
@@ -51,10 +67,10 @@ export async function buildApp({ store, idleMs = 15 * 60_000, reader = createRea
 
   app.addHook('onRequest', async (req, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer');
-    if (!LOCAL_HOSTS.has(req.hostname)) throw new HttpError(403, 'This app only answers on this computer.');
+    if (!LOCAL_HOSTS.has(req.hostname) && req.hostname !== publicHost) throw new HttpError(403, 'This app only answers at its own address.');
 
     const { origin, host } = req.headers;
-    if (req.method !== 'GET' && origin && origin !== `http://${host}`) {
+    if (req.method !== 'GET' && origin && origin !== `http://${host}` && origin !== publicOrigin) {
       throw new HttpError(403, 'Request blocked because it came from another site.');
     }
 
@@ -81,41 +97,46 @@ export async function buildApp({ store, idleMs = 15 * 60_000, reader = createRea
   app.setNotFoundHandler((req, reply) => reply.code(404).send({ error: 'Not found.' }));
 
   const logIn = (reply) =>
-    reply.setCookie(COOKIE, sessions.start(), { path: '/', httpOnly: true, sameSite: 'strict' });
+    reply.setCookie(COOKIE, sessions.start(), { path: '/', httpOnly: true, sameSite: 'strict', secure: secureCookies });
 
   // ---- Login ----
   app.get('/api/status', async (req) => {
     const user = await store.getUser();
     const loggedIn = Boolean(user) && sessions.touch(req.cookies[COOKIE]);
-    return { needsSetup: !user, loggedIn, name: loggedIn ? user.name : null };
+    return { needsSetup: !user, needsSetupCode: !user && Boolean(setupCode), loggedIn, name: loggedIn ? user.name : null };
   });
 
   app.post('/api/setup', async (req, reply) => {
+    if (limiter.blocked(req.ip)) throw new HttpError(429, 'Too many wrong attempts. Wait a minute and try again.');
     const data = parse(setupSchema, req.body);
-    const passwordHash = await hashPassword(data.password);
     if (await store.getUser()) throw new HttpError(409, 'An account already exists. Log in instead.');
+    if (setupCode && !codeMatches(data.setupCode, setupCode)) {
+      limiter.failed(req.ip);
+      throw new HttpError(403, 'That setup code is not right.');
+    }
+    const passwordHash = await hashPassword(data.password);
     await store.createUser({ name: data.name, username: data.username, passwordHash });
     logIn(reply);
     return { name: data.name };
   });
 
   app.post('/api/login', async (req, reply) => {
-    if (limiter.blocked()) throw new HttpError(429, 'Too many wrong attempts. Wait a minute and try again.');
+    if (limiter.blocked(req.ip)) throw new HttpError(429, 'Too many wrong attempts. Wait a minute and try again.');
     const { username, password } = parse(loginSchema, req.body);
     const user = await store.getUser();
     const passwordOk = user && (await checkPassword(password, user.passwordHash));
     if (!passwordOk || normalise(username) !== normalise(user.username)) {
-      limiter.failed();
+      limiter.failed(req.ip);
       throw new HttpError(400, 'Wrong username or password.');
     }
-    limiter.succeeded();
+    limiter.succeeded(req.ip);
     logIn(reply);
     return { name: user.name };
   });
 
   app.post('/api/logout', async (req, reply) => {
     sessions.end(req.cookies[COOKIE]);
-    reply.clearCookie(COOKIE, { path: '/' });
+    reply.clearCookie(COOKIE, { path: '/', secure: secureCookies });
     return { ok: true };
   });
 

@@ -19,6 +19,7 @@ export const setupSchema = z.object({
   name: text().min(1, 'Enter your name'),
   username: text(60).min(1, 'Choose a username'),
   password,
+  setupCode: z.string().max(200).default(''),
 });
 
 export const loginSchema = z.object({ username: z.string().max(200), password: z.string().max(200) });
