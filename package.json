@@ -1,0 +1,30 @@
+{
+  "name": "prescription-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prescription records for one doctor, on one computer. Made-up patients only.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "seed": "node server/seed.js",
+    "reset-login": "node server/reset-login.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/multipart": "^10.1.10",
+    "@fastify/static": "^11.0.0",
+    "@napi-rs/canvas": "^1.2.1",
+    "@seald-io/nedb": "^4.1.2",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "fastify": "^5.12.10",
+    "htm": "^3.1.1",
+    "pdfjs-dist": "^6.5.438",
+    "sharp": "^0.35.6",
+    "tesseract.js": "^7.0.0",
+    "zod": "^4.6.7"
+  }
+}

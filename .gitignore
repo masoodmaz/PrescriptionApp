@@ -1,0 +1,7 @@
+node_modules/
+.env
+*.log
+*.pdf
+*.err
+*.node_modules
+*.db
